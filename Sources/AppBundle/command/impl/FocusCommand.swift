@@ -232,7 +232,8 @@ extension TreeNode {
 
 @MainActor
 private func cycleFocus(_ workspace: Workspace, next: Bool) -> BinaryExitCode {
-    let windows = workspace.allLeafWindowsRecursive.sorted { $0.windowId < $1.windowId }
+    let windows = workspace.rootTilingContainer.allLeafWindowsRecursive
+        + workspace.floatingWindows.sorted { $0.windowId < $1.windowId }
     guard windows.count > 1 else { return .succ }
     let current = focus.windowOrNil
     let index = windows.firstIndex { $0 == current }
