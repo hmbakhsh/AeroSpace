@@ -18,7 +18,10 @@ open class TreeNode: Equatable, AeroAny {
     // - move-mouse command
     // - focus-follows-mouse
     var lastAppliedLayoutPhysicalRect: Rect? = nil // with real inner gaps
-    final var unboundStacktrace: String? = nil
+    // hbak fork: raw addresses, symbolicated only when reported. Every refresh rebinds each workspace in
+    // workspace-to-monitor-force-assignment, and symbolicating each time cost ~8% CPU with 20 of them.
+    private final var unboundStackAddresses: [NSNumber]? = nil
+    final var unboundStacktrace: String? { unboundStackAddresses.map(symbolicateStackAddresses) }
     var isBound: Bool { parent != nil } // todo drop, once https://github.com/nikitabobko/AeroSpace/issues/1215 is fixed
 
     @MainActor
@@ -93,7 +96,7 @@ open class TreeNode: Equatable, AeroAny {
         }
         newParent._children.insert(self, at: index != INDEX_BIND_LAST ? index : newParent._children.count)
         _parent = newParent
-        unboundStacktrace = nil
+        unboundStackAddresses = nil
         // todo consider disabling automatic mru propogation
         // 1. "floating windows" in FocusCommand break the MRU because of that :(
         // 2. Misbehaved apps that abuse real window as popups https://github.com/nikitabobko/AeroSpace/issues/106 (the
@@ -108,7 +111,7 @@ open class TreeNode: Equatable, AeroAny {
         let index = _parent._children.remove(element: self) ?? dieT("Can't find child in its parent")
         check(_parent._mruChildren.remove(self))
         self._parent = nil
-        unboundStacktrace = getStringStacktrace()
+        unboundStackAddresses = Thread.callStackReturnAddresses
 
         return BindingData(parent: _parent, adaptiveWeight: adaptiveWeight, index: index)
     }
@@ -171,4 +174,15 @@ final class NilTreeNode: TreeNode, NonLeafTreeNodeObject {
         super.init()
     }
     @MainActor static let instance = NilTreeNode()
+}
+
+private func symbolicateStackAddresses(_ addresses: [NSNumber]) -> String {
+    let pointers: [UnsafeMutableRawPointer?] = unsafe addresses.map { unsafe UnsafeMutableRawPointer(bitPattern: $0.uintValue) }
+    guard let symbols = unsafe backtrace_symbols(pointers, Int32(pointers.count)) else {
+        return addresses.map { String($0.uintValue, radix: 16) }.joined(separator: "\n")
+    }
+    defer { unsafe free(symbols) }
+    return unsafe (0 ..< pointers.count)
+        .compactMap { i in unsafe symbols[i].map { unsafe String(cString: $0) } }
+        .joined(separator: "\n")
 }
