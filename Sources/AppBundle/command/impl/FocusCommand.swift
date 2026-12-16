@@ -40,7 +40,7 @@ struct FocusCommand: Command {
                 }
             case .windowId(let windowId):
                 if let windowToFocus = Window.get(byId: windowId) {
-                    if args.keepFullscreen { transferFullscreen(from: focus.windowOrNil, to: windowToFocus) }
+                    if args.keepFullscreen { transferFullscreen(from: globalFocus.windowOrNil, to: windowToFocus) }
                     return .from(bool: windowToFocus.focusWindow())
                 } else {
                     return .fail(io.err("Can't find window with ID \(windowId)"))
@@ -232,10 +232,10 @@ extension TreeNode {
 
 @MainActor
 private func cycleFocus(_ workspace: Workspace, next: Bool) -> BinaryExitCode {
-    let windows = workspace.rootTilingContainer.allLeafWindowsRecursive
-        + workspace.floatingWindows.sorted { $0.windowId < $1.windowId }
+    let windows = workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive
+        + workspace.floatingWindows.sorted { $0.windowId.rawId < $1.windowId.rawId }
     guard windows.count > 1 else { return .succ }
-    let current = focus.windowOrNil
+    let current = globalFocus.windowOrNil
     let index = windows.firstIndex { $0 == current }
     let newIndex: Int = switch index {
         case nil: 0

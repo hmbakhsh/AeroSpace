@@ -16,6 +16,10 @@ cd "$(dirname "$0")"
 install=0
 [[ "${1:-}" == --install ]] && install=1
 
+# Not the host macOS: newer than the installed Xcode SDK can target.
+source ./versions.sh
+export SWIFTPM_MACOS_MIN_DEPLOYMENT_TARGET=$MACOS_MIN_DEPLOYMENT_TARGET
+
 identity=$(security find-identity -p codesigning | awk '/"aerospace-codesign-certificate"/ { print $2; exit }')
 [[ -n "$identity" ]] || { echo "no aerospace-codesign-certificate in the keychain" >&2; exit 1; }
 
@@ -27,12 +31,10 @@ mkdir -p "$out"
 build_info="$out/build-info.txt"
 printf '%s\n%s\n%s\n' "$version" "$(git rev-parse HEAD)" "$(git rev-parse --short HEAD)" > "$build_info"
 
-# This release reads its version from generated sources (newer upstream uses the __aero_build
-# section above); stamp them for the build and restore them after.
-version_files=(Sources/Common/versionGenerated.swift Sources/Common/gitHashGenerated.swift)
-trap 'git checkout -q -- "${version_files[@]}"' EXIT
-sed -i '' "s|^public let aeroSpaceAppVersion = .*|public let aeroSpaceAppVersion = \"$version\"|" Sources/Common/versionGenerated.swift
-sed -i '' "s|^public let gitHash = .*|public let gitHash = \"$(git rev-parse HEAD)\"|" Sources/Common/gitHashGenerated.swift
+# Upstream needs the toolchain pinned in .swift-version (swiftly install <version>).
+# The Xcode project already selects it (TOOLCHAINS in project.pbxproj).
+[[ -d "$HOME/Library/Developer/Toolchains/swift-$(cat .swift-version)-RELEASE.xctoolchain" ]] ||
+  { echo "missing toolchain: swiftly install $(cat .swift-version)" >&2; exit 1; }
 
 echo "building AeroSpace $version"
 (
@@ -40,7 +42,7 @@ echo "building AeroSpace $version"
   /usr/bin/xcrun xcodebuild build -quiet \
     -scheme AeroSpace -destination "generic/platform=macOS" -configuration Release \
     -derivedDataPath .xcode-build \
-    MARKETING_VERSION="$version" \
+    MARKETING_VERSION="$version" MACOSX_DEPLOYMENT_TARGET=13.0 \
     AEROSPACE_CODE_SIGN_IDENTITY="-" \
     AEROSPACE_BUILD_INFO_LDFLAGS="-sectcreate __TEXT __aero_build $build_info"
 )

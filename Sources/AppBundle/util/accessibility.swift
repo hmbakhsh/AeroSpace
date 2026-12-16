@@ -13,7 +13,11 @@ func waitForAccessibilityPermission_nonCancellable() async {
             break
         }
         if prompt {
-            await resetAccessibility() // Because macOS doesn't reset it for us when the app signature changes...
+            // hbak: never reset the grant on 27.3: there is no prompt any more, so a
+            // failed check would cost a working permission and leave only manual setup.
+            if #unavailable(macOS 27.3) {
+                await resetAccessibility() // Because macOS doesn't reset it for us when the app signature changes...
+            }
             if #available(macOS 27.3, *) { // macOS 27.3 doesn't show the prompt itself anymore...
                 showAccessibilityPermissionPrompt()
             }
