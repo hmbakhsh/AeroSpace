@@ -14,12 +14,24 @@ func scheduleCancellableCompleteRefreshSession(
     activeRefreshTask = Task.startUnstructured { @MainActor in
         _ = await prev?.result
         try checkCancellation(.cancellable)
+        // hbak fork: a complete refresh queries every app. Right after a switch that competes with the new window being
+        // moved in and activated, and with the next switch. Each switch cancels this and starts the wait over.
+        while let wait = timeUntilSwitchSettled() {
+            try await Task.sleep(for: wait)
+        }
         await runHeavyCompleteRefreshSession(
             event,
             assumeCancellable: true,
             optimisticallyPreLayoutWorkspaces: optimisticallyPreLayoutWorkspaces,
         )
     }
+}
+
+@MainActor
+private func timeUntilSwitchSettled() -> Duration? {
+    guard !isUnitTest, let lastAeroSpaceNativeFocusRequest else { return nil }
+    let wait = .milliseconds(200) - (ContinuousClock.now - lastAeroSpaceNativeFocusRequest)
+    return wait > .zero ? wait : nil
 }
 
 @MainActor
@@ -44,7 +56,7 @@ func runHeavyCompleteRefreshSession(
             try await refresh()
             gcMonitors()
 
-            updateTrayText()
+            scheduleTrayTextUpdate()
             SecureInputPanel.shared.refresh()
             try await normalizeLayoutReason()
             if shouldLayoutWorkspaces { try await layoutWorkspaces() }
@@ -61,28 +73,43 @@ func runHeavyCompleteRefreshSession(
 func runLightSession<T>(
     _ event: RefreshSessionEvent,
     _: RunSessionGuard,
+    syncNativeFocus: Bool = true,
+    shouldShow: @MainActor () async -> Bool = { true },
     body: @MainActor () async throws -> T,
 ) async throws -> T {
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
     activeRefreshTask?.cancel() // Give priority to runSession
     return try await $refreshSessionEvent.withValue(event) {
-        let nativeFocused = try await getNativeFocusedWindow(.cancellable)
-        if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, .cancellable) }
-        updateFocusCache(nativeFocused)
+        if syncNativeFocus {
+            let nativeFocused = try await getNativeFocusedWindow(.cancellable)
+            if let nativeFocused { try await debugWindowsIfRecording(nativeFocused, .cancellable) }
+            updateFocusCache(nativeFocused)
+        }
         let focusBefore = globalFocus.windowOrNil
 
-        await refreshModel_nonCancellable()
+        // Not while working off a backlog: this announces focus changes that are never shown
+        if !isFocusSyncOwed { await refreshModel_nonCancellable() }
         let result = try await body()
+        if await !shouldShow() { return result }
         await refreshModel_nonCancellable()
 
         let focusAfter = globalFocus.windowOrNil
+        let isFocusOwed = isFocusSyncOwed
+        isFocusSyncOwed = false
 
-        updateTrayText()
+        scheduleTrayTextUpdate()
         SecureInputPanel.shared.refresh()
-        if !event.isFocusFollowsMouse { try await layoutWorkspaces() }
-        if focusBefore != focusAfter {
-            focusAfter?.nativeFocus() // syncFocusToMacOs
+        // hbak fork: focus as soon as the tiled windows are on their way. Everything after that waits for answers
+        // from apps, and a busy one used to hold up the switch.
+        let syncFocusToMacOs: @MainActor () -> () = {
+            // A newer session may have moved on while this one was waiting for an app
+            if focusBefore != focusAfter || isFocusOwed, focusAfter == globalFocus.windowOrNil { focusAfter?.nativeFocus() }
+        }
+        if event.isFocusFollowsMouse {
+            syncFocusToMacOs()
+        } else {
+            try await layoutWorkspaces(afterTiling: syncFocusToMacOs)
         }
         if !event.isFocusFollowsMouse { scheduleCancellableCompleteRefreshSession(event) }
         return result
@@ -153,12 +180,13 @@ enum OptimalHideCorner {
 }
 
 @MainActor
-private func layoutWorkspaces() async throws {
+private func layoutWorkspaces(afterTiling: (@MainActor () -> ())? = nil) async throws {
     if !TrayMenuModel.shared.isEnabled {
         for workspace in Workspace.all {
             workspace.allLeafWindowsRecursive.forEach { ($0 as! MacWindow).unhideFromCorner() } // todo as!
             try await workspace.layoutWorkspace() // Unhide tiling windows from corner
         }
+        afterTiling?()
         return
     }
     let monitors = globalUnsortedMonitorInfos
@@ -191,7 +219,11 @@ private func layoutWorkspaces() async throws {
     for monitor in monitors {
         let workspace = monitor.visibleWorkspace
         workspace.allLeafWindowsRecursive.forEach { ($0 as! MacWindow).unhideFromCorner() } // todo as!
-        try await workspace.layoutWorkspace()
+        try await workspace.layoutWorkspace(.tiling)
+    }
+    afterTiling?()
+    for monitor in monitors {
+        try await monitor.visibleWorkspace.layoutWorkspace(.floating)
     }
     for workspace in Workspace.all where !workspace.isVisible {
 
@@ -201,6 +233,9 @@ private func layoutWorkspaces() async throws {
 
         let corner = monitorToOptimalHideCorner[monitorInfo.rect.topLeftCorner] ?? .bottomRightCorner
         for window in workspace.allLeafWindowsRecursive {
+            // hbak fork: sessions started by a command only hide what just became invisible. The complete refresh that
+            // follows them repeats it for the rest.
+            if afterTiling != nil && window.isHiddenInCorner { continue }
             try await (window as! MacWindow).hideInCorner(corner) // todo as!
         }
     }

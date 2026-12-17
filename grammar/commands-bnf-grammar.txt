@@ -99,6 +99,7 @@ aerospace -h;
 
     | workspace [--auto-back-and-forth|--fail-if-noop]... <workspace> [--auto-back-and-forth|--fail-if-noop]...
     | workspace [--wrap-around|--stdin|--no-stdin]... (next|prev) [--wrap-around|--stdin|--no-stdin]...
+    | workspace --slot (<number>|next|prev)
 
     | workspace-back-and-forth
 

@@ -8,6 +8,7 @@ public struct WorkspaceCmdArgs: CmdArgs {
             "--auto-back-and-forth": ArgParser(\._autoBackAndForth, constSubArgParserFun(true)),
             "--wrap-around": ArgParser(\._wrapAround, constSubArgParserFun(true)),
             "--fail-if-noop": trueBoolFlag(\.failIfNoop),
+            "--slot": trueBoolFlag(\.slot),
 
             "--stdin": ArgParser(\.commonState.explicitStdinFlag, constSubArgParserFun(true)),
             "--no-stdin": ArgParser(\.commonState.explicitStdinFlag, constSubArgParserFun(false)),
@@ -24,6 +25,8 @@ public struct WorkspaceCmdArgs: CmdArgs {
     public var target: Lateinit<WorkspaceTarget> = .uninitialized
     public var _autoBackAndForth: Bool?
     public var failIfNoop: Bool = false
+    /// hbak fork: the target is a per-monitor number (1-10), see WorkspaceSlots.swift
+    public var slot: Bool = false
     public var _wrapAround: Bool?
 }
 
@@ -34,6 +37,12 @@ func parseWorkspaceCmdArgs(_ args: StrArrSlice) -> ParsedCmd<WorkspaceCmdArgs> {
         .filterNot("--fail-if-noop is incompatible with \(NextPrev.unionLiteral)") { $0.failIfNoop && $0.target.val.isRelatve }
         .filterNot("--fail-if-noop is incompatible with --auto-back-and-forth") { $0.autoBackAndForth && $0.failIfNoop }
         .filter("--stdin and --no-stdin require using \(NextPrev.unionLiteral) argument") { ($0.commonState.explicitStdinFlag != nil).implies($0.target.val.isRelatve) }
+        .filterNot("--slot is incompatible with other flags") {
+            $0.slot && ($0._autoBackAndForth != nil || $0._wrapAround != nil || $0.failIfNoop || $0.commonState.explicitStdinFlag != nil)
+        }
+        .filter("--slot requires a number from 1 to 10 or \(NextPrev.unionLiteral)") {
+            $0.slot.implies($0.target.val.isRelatve || $0.target.val.workspaceNameOrNil().flatMap { Int($0.raw) }.map { (1 ... 10).contains($0) } == true)
+        }
 }
 
 extension WorkspaceCmdArgs {

@@ -30,20 +30,34 @@ extension HotKey {
     let targetBindings = targetMode.flatMap { config.modes[$0] }?.bindings ?? [:]
     for binding in targetBindings.values where !hotkeys.keys.contains(binding.descriptionWithKeyCode) {
         hotkeys[binding.descriptionWithKeyCode] = HotKey(key: binding.keyCode, modifiers: binding.modifiers, keyDownHandler: {
+            let hotkeySwitch = if case .cmd(let cmd) = binding.commands, cmd.isFocusSwitch { HotkeySwitch() } else { HotkeySwitch?.none }
             Task.startUnstructured {
                 if let activeMode {
-                    broadcastEvent(.bindingTriggered(
-                        mode: activeMode,
-                        binding: binding.descriptionWithKeyNotation,
-                    ))
-                    try await runLightSession(.hotkeyBinding, .checkServerIsEnabledOrDie()) { () throws in
-                        _ = await config.modes[activeMode]?.bindings[binding.descriptionWithKeyCode]?.commands
+                    let announce: @MainActor () -> () = {
+                        broadcastEvent(.bindingTriggered(
+                            mode: activeMode,
+                            binding: binding.descriptionWithKeyNotation,
+                        ))
+                    }
+                    if hotkeySwitch?.isLate != true { announce() }
+                    let commands = config.modes[activeMode]?.bindings[binding.descriptionWithKeyCode]?.commands
+                    // hbak fork: a plain workspace switch doesn't depend on which window is focused, so don't wait for the
+                    // frontmost app to answer (it's often still busy with the previous switch).
+                    let isSwitch = if case .cmd(let cmd) = commands { cmd is WorkspaceCommand || cmd is WorkspaceBackAndForthCommand } else { false }
+                    try await runLightSession(.hotkeyBinding, .checkServerIsEnabledOrDie(), syncNativeFocus: !isSwitch, shouldShow: {
+                        guard let hotkeySwitch, hotkeySwitch.isLate else { return true }
+                        guard await hotkeySwitch.waitForBacklog() else { return false }
+                        announce()
+                        return true
+                    }) { () throws in
+                        _ = await commands?
                             .run(.defaultEnv, .emptyStdin)
                     }
                 }
             }
         })
     }
+    if !hotkeys.isEmpty { startHotkeyClock() }
     for (binding, key) in hotkeys {
         key.isEnabled = targetBindings.keys.contains(binding)
     }
@@ -52,6 +66,13 @@ extension HotKey {
     if oldMode != targetMode {
         broadcastEvent(.modeChanged(mode: targetMode))
         _ = await config.onModeChanged.run(.defaultEnv, .emptyStdin)
+    }
+}
+
+extension Command {
+    /// Only changes which window is focused, so the result of several in a row is the same without showing each one
+    fileprivate var isFocusSwitch: Bool {
+        self is WorkspaceCommand || self is WorkspaceBackAndForthCommand || self is FocusCommand || self is FocusBackAndForthCommand
     }
 }
 

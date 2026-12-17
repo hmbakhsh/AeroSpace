@@ -9,6 +9,7 @@ struct WorkspaceCommand: Command {
     func run(_ env: CmdEnv, _ io: CmdIo) -> BinaryExitCode { // todo refactor
         guard let target = args.resolveTargetOrReportError(env, io) else { return .fail }
         let focusedWs = target.workspace
+        if args.slot { return .from(bool: focusWorkspaceSlot(args.target.val, current: focusedWs)) }
         let workspaceName: String
         switch args.target.val {
             case .relative(let nextPrev):

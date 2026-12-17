@@ -34,6 +34,15 @@ func toggleReleaseServerIfDebug(_ state: EnableCmdArgs.State) async {
 
 private let serverVersionAndHash = "\(aeroSpaceAppVersion) \(gitHash)"
 
+extension CmdKind {
+    fileprivate var isReadOnlyQuery: Bool {
+        switch self {
+            case .listApps, .listExecEnvVars, .listModes, .listMonitors, .listWindows, .listWorkspaces: true
+            default: false
+        }
+    }
+}
+
 private func newConnection(_ connection: NWConnection) async { // todo add exit codes
     func answerToClient(exitCode: Int32, stdout: String = "", stderr: String = "") async {
         let ans = ServerAnswer(exitCode: exitCode, stdout: stdout, stderr: stderr, serverVersionAndHash: serverVersionAndHash)
@@ -83,6 +92,20 @@ private func newConnection(_ connection: NWConnection) async { // todo add exit 
                 continue
             case .failure(let err):
                 await answerToClient(exitCode: err.exitCode, stderr: err.msg)
+                continue
+            case .cmd(let command) where command.info.kind.isReadOnlyQuery:
+                // hbak fork: queries answer from the model. A session would lay out every workspace and then rescan all
+                // apps, per query, in competition with the user's next switch.
+                let env = CmdEnv.init(
+                    windowId: request.windowId.flattenOptional(),
+                    workspaceName: request.workspace.flattenOptional(),
+                )
+                let cmdResult = await command.run(env, CmdStdin(request.stdin))
+                await answerToClient(
+                    exitCode: cmdResult.exitCode.rawValue,
+                    stdout: cmdResult.stdout.joined(separator: "\n"),
+                    stderr: cmdResult.stderr.joined(separator: "\n"),
+                )
                 continue
             case .cmd(let command):
                 var answer: ServerAnswer =

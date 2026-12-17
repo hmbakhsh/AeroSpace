@@ -16,6 +16,7 @@ final class MacApp: AbstractApp {
     var lastFocusedNativeWindowOpaqueId: OpaqueWindowId? = nil
     private var thread: Thread?
     private var setFrameJobs: [OpaqueWindowId: RunLoopJob] = [:]
+    private var lastSetSizes: [OpaqueWindowId: CGSize] = [:]
     private var windowIdMapping = BiDictionary<OpaqueWindowId, UInt32>()
     @MainActor private static var focusJob: RunLoopJob? = nil
 
@@ -142,6 +143,7 @@ final class MacApp: AbstractApp {
     @MainActor func nativeFocus(_ windowId: OpaqueWindowId) {
         if serverArgs.isReadOnly { return }
         lastAeroSpaceNativeFocusRequest = .now
+        noteActivationRequested(pid)
         MacApp.focusJob?.cancel()
         // Performance optimization. If possible avoid doing AX requests
         // (important for apps which are slow at responding even such basic AX requests. E.g. Godot)
@@ -172,9 +174,19 @@ final class MacApp: AbstractApp {
 
     func setAxFrame(_ windowId: OpaqueWindowId, _ topLeft: Point?, _ size: CGSize?) {
         setFrameJobs.removeValue(forKey: windowId)?.cancel()
+        // hbak fork: a window coming back from the hide corner already has its size, so move it first. Apps answer each
+        // of these calls in turn, and resizing first delayed the window showing up.
+        let moveFirst = size != nil && lastSetSizes[windowId] == size
+        if let size { lastSetSizes[windowId] = size }
         setFrameJobs[windowId] = withWindowAsync(windowId, .cancellable) { [axApp] window, job in
             try disableAnimations(app: axApp.threadGuarded, job) {
-                try setFrame(window, topLeft, size, job)
+                if moveFirst, let topLeft {
+                    window.set(Ax.topLeftCornerAttr, topLeft)
+                    try job.checkCancellation()
+                    if let size { window.set(Ax.sizeAttr, size) }
+                } else {
+                    try setFrame(window, topLeft, size, job)
+                }
             }
         }
     }
@@ -388,6 +400,7 @@ final class MacApp: AbstractApp {
         for windowId in setFrameJobs.keys {
             if !aliveOrInvisibleMap.keys.contains(windowId) {
                 setFrameJobs.removeValue(forKey: windowId)?.cancel()
+                lastSetSizes.removeValue(forKey: windowId)
             }
         }
         windowIdMapping.removeAll { windowId, _ in

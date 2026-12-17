@@ -3,15 +3,18 @@ import Common
 
 extension Workspace {
     @MainActor
-    func layoutWorkspace() async throws { // todo revisit API
+    func layoutWorkspace(_ part: LayoutPart = .all) async throws { // todo revisit API
         if isEffectivelyEmpty { return }
         let rect = workspaceMonitorInfo.visibleRectPaddedByOuterGaps
         // If monitors are aligned vertically and the monitor below has smaller width, then macOS may not allow the
         // window on the upper monitor to take full width. rect.height - 1 resolves this problem
         // But I also faced this problem in monitors horizontal configuration. ¯\_(ツ)_/¯
-        try await layoutRecursive(rect.topLeftCorner, width: rect.width, height: rect.height - 1, virtual: rect, LayoutContext(self))
+        try await layoutRecursive(rect.topLeftCorner, width: rect.width, height: rect.height - 1, virtual: rect, LayoutContext(self, part))
     }
 }
+
+/// hbak fork: floating windows need a round trip to their app, tiling ones don't
+enum LayoutPart { case all, tiling, floating }
 
 extension TreeNode {
     @MainActor
@@ -25,8 +28,8 @@ extension TreeNode {
             case .workspace(let workspace):
                 lastAppliedLayoutPhysicalRect = physicalRect
                 lastAppliedLayoutVirtualRect = virtual
-                try await workspace.rootTilingContainer.layoutRecursive(point, width: width, height: height, virtual: virtual, context)
-                try await workspace.floatingWindowsContainer.layoutRecursive(point, width: width, height: height, virtual: virtual, context)
+                if context.part != .floating { try await workspace.rootTilingContainer.layoutRecursive(point, width: width, height: height, virtual: virtual, context) }
+                if context.part != .tiling { try await workspace.floatingWindowsContainer.layoutRecursive(point, width: width, height: height, virtual: virtual, context) }
             case .floatingWindowsContainer(let container):
                 let windows = container.children.filterIsInstance(of: Window.self)
                 // todo make it parallel among different workspaces. Get rid of 'try await'
@@ -76,9 +79,11 @@ extension TreeNode {
 private struct LayoutContext {
     let workspace: Workspace
     let resolvedGaps: ResolvedGaps
+    let part: LayoutPart
 
     @MainActor
-    init(_ workspace: Workspace) {
+    init(_ workspace: Workspace, _ part: LayoutPart) {
+        self.part = part
         self.workspace = workspace
         self.resolvedGaps = ResolvedGaps(gaps: config.gaps, monitor: workspace.workspaceMonitorInfo)
     }

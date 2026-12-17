@@ -18,6 +18,16 @@ private let nativeFocusSettleDuration: Duration = .milliseconds(300)
         return
     }
     if nativeFocused?.windowId != lastKnownNativeFocusedWindowId {
+        // hbak fork: an app that was slow to come forward can do so after the user has switched on. Don't follow it
+        // back, put the current window in front again.
+        if let nativeFocused, nativeFocused.nodeWorkspace?.isVisible == false,
+           consumeLateActivation(nativeFocused.macAppUnsafe.pid),
+           let current = globalFocus.windowOrNil
+        {
+            hbakTrace("aero.lateActivation ignored pid=\(nativeFocused.macAppUnsafe.pid)")
+            current.nativeFocus()
+            return
+        }
         // Right after AeroSpace focuses a window (e.g. on a workspace switch), macOS can still report the app
         // being left as frontmost: Chromium and Electron apps post a focused-window notification when their
         // window is hidden in the corner, and the refresh it triggers reads `frontmostApplication` before the

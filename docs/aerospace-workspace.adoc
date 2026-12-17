@@ -11,6 +11,7 @@ include::util/man-attributes.adoc[]
 // tag::synopsis[]
 aerospace workspace [-h|--help] [--auto-back-and-forth] [--fail-if-noop] [--] <workspace-name>
 aerospace workspace [-h|--help] [--wrap-around] [--stdin|--no-stdin] (next|prev)
+aerospace workspace [-h|--help] --slot (<number>|next|prev)
 
 // end::synopsis[]
 
@@ -28,6 +29,12 @@ Focuses next or previous workspace in *the list*.
 
 * If `--stdin` is specified, then *the list* is taken from stdin
 * Otherwise, *the list* is defined as all workspaces (even empty ones) on focused monitor in alphabetical order
+
+*3. --slot syntax (hbak fork)*
+
+Focuses workspace `<number>` (1-10) of the focused monitor. On secondary monitors that is workspace 11-20.
+1 and 2 on the main monitor never move. Gaps in the other numbers are closed first, and a number past the last occupied workspace means the first free one.
+`next` and `prev` cycle through the occupied numbered workspaces of the monitor.
 
 // =========================================================== Options
 include::util/conditional-options-header.adoc[]

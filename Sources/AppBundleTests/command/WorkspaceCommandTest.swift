@@ -173,4 +173,46 @@ struct WorkspaceCommandTest {
         assertEquals(result.exitCode.rawValue, 0)
         assertEquals(globalFocus.workspace.name, "b")
     }
+
+    @Test func testParseSlot() {
+        testParseSingleCommandSucc("workspace --slot 3", WorkspaceCmdArgs(target: .direct(.parse("3").getOrDie())).with(\.slot, true))
+        testParseSingleCommandSucc("workspace --slot next", WorkspaceCmdArgs(target: .relative(.next)).with(\.slot, true))
+        assertEquals(parseCommand("workspace --slot 11").errorOrNil, "--slot requires a number from 1 to 10 or (next|prev)")
+        assertEquals(parseCommand("workspace --slot W").errorOrNil, "--slot requires a number from 1 to 10 or (next|prev)")
+        assertEquals(parseCommand("workspace --slot --wrap-around next").errorOrNil, "--slot is incompatible with other flags")
+    }
+
+    @Test func testSlot_closesGapsAndFollowsTheWindows() async {
+        TestWindow.new(id: 1, parent: Workspace.get(byName: "1").rootTilingContainer)
+        TestWindow.new(id: 4, parent: Workspace.get(byName: "4").rootTilingContainer)
+        TestWindow.new(id: 6, parent: Workspace.get(byName: "6").rootTilingContainer)
+        TestWindow.new(id: 7, parent: Workspace.get(byName: "6").rootTilingContainer)
+        assertTrue(Workspace.get(byName: "1").focusWorkspace())
+
+        await parseCommand("workspace --slot 6").cmdOrDie.run(.defaultEnv, .emptyStdin)
+        assertEquals(globalFocus.workspace.name, "4")
+        assertEquals(Workspace.get(byName: "3").allLeafWindowsRecursive.map(\.windowId), [4])
+        assertEquals(Workspace.get(byName: "4").allLeafWindowsRecursive.map(\.windowId), [6, 7])
+
+        // Past the end: first free one
+        await parseCommand("workspace --slot 9").cmdOrDie.run(.defaultEnv, .emptyStdin)
+        assertEquals(globalFocus.workspace.name, "5")
+        // Reserved numbers are never renumbered
+        await parseCommand("workspace --slot 2").cmdOrDie.run(.defaultEnv, .emptyStdin)
+        assertEquals(globalFocus.workspace.name, "2")
+    }
+
+    @Test func testSlot_nextPrevSkipsEmptyAndWraps() async {
+        TestWindow.new(id: 1, parent: Workspace.get(byName: "1").rootTilingContainer)
+        TestWindow.new(id: 3, parent: Workspace.get(byName: "3").rootTilingContainer)
+        TestWindow.new(id: 10, parent: Workspace.get(byName: "10").rootTilingContainer)
+        TestWindow.new(id: 11, parent: Workspace.get(byName: "A").rootTilingContainer)
+        assertTrue(Workspace.get(byName: "3").focusWorkspace())
+        await parseCommand("workspace --slot next").cmdOrDie.run(.defaultEnv, .emptyStdin)
+        assertEquals(globalFocus.workspace.name, "10")
+        await parseCommand("workspace --slot next").cmdOrDie.run(.defaultEnv, .emptyStdin)
+        assertEquals(globalFocus.workspace.name, "1")
+        await parseCommand("workspace --slot prev").cmdOrDie.run(.defaultEnv, .emptyStdin)
+        assertEquals(globalFocus.workspace.name, "10")
+    }
 }
