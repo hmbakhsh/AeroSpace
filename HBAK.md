@@ -6,6 +6,7 @@ Upstream AeroSpace releases plus a few local fixes, on branch `hbak/patches`
 | Fix | Files |
 |---|---|
 | No focus bounce on workspace switch: ignore a native-focus report for a window on a hidden workspace for 300 ms after AeroSpace focuses a window itself. Chromium/Electron apps (Helium, Notion, Linear, Spotify) post a focused-window notification when hidden, and macOS still reports them frontmost for a moment, so AeroSpace followed them back to the workspace just left. | `Sources/AppBundle/focusCache.swift`, `Sources/AppBundle/tree/MacApp.swift` |
+| Granola's in-call Nub and notifications are popups, not windows. AeroSpace hid them with their workspace and Granola put them back, up to 20 times a second. | `Sources/AppBundle/model/AxUiElementWindowType.swift` |
 
 ## Build and install
 

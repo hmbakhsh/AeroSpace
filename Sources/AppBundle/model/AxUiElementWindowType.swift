@@ -127,6 +127,15 @@ extension AxUiElementMock {
             return .succ(false)
         }
 
+        // hbak fork: Granola's in-call "Nub" and its notifications stay on screen whatever the workspace, and Granola
+        // moves them back when they are hidden in the corner, so they flickered for the whole call. The window level
+        // isn't enough: it is cached, and Electron raises it only after creating the window. They have no buttons.
+        if id == .granola {
+            if windowLevel != .normalWindow { return .succ(false) }
+            guard case .succ(let closeButton) = getIndividual(Ax.closeButtonAttr).asResOrTimeout else { return .timeout }
+            if closeButton == nil { return .succ(false) }
+        }
+
         // Just don't do anything with "Ghostty Quick Terminal" windows.
         // Its position and size are managed by the Ghostty itself
         // https://github.com/nikitabobko/AeroSpace/issues/103
