@@ -64,12 +64,20 @@ codesign -f -s "$identity" "$out/aerospace"
 echo "built: $out/AeroSpace.app $out/aerospace"
 
 (( install )) || exit 0
+# The watchdog (~/.dotfiles/aerospace/watchdog.sh) would relaunch the old app halfway through.
+pause_file="$HOME/.local/state/aerospace/paused"
+mkdir -p "$(dirname "$pause_file")" && touch "$pause_file"
+trap 'trash "$pause_file"' EXIT
+sleep 2.5
 osascript -e 'quit app "AeroSpace"' 2> /dev/null || true
-sleep 1
+for _ in {1..40}; do pgrep -xq AeroSpace || break; sleep 0.1; done
 [[ -e /Applications/AeroSpace.app ]] && trash /Applications/AeroSpace.app
 cp -R "$out/AeroSpace.app" /Applications/
 # The brew cask's CLI is a symlink into the cask's app; replace it with this build's binary.
 [[ -e /opt/homebrew/bin/aerospace || -L /opt/homebrew/bin/aerospace ]] && trash /opt/homebrew/bin/aerospace
 cp "$out/aerospace" /opt/homebrew/bin/aerospace
-open -a /Applications/AeroSpace.app
+open /Applications/AeroSpace.app
+sleep 4
+lsof -a -p "$(pgrep -x AeroSpace)" -d txt 2> /dev/null | grep -q ' /Applications/AeroSpace.app/' ||
+  { echo "a different copy of AeroSpace is running" >&2; exit 1; }
 echo "installed $version"
