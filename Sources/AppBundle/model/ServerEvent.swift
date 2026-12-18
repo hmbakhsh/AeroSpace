@@ -19,6 +19,8 @@ public struct ServerEvent: Codable, Sendable {
     private var mode: String?
     // periphery:ignore - false positive unused warning. The var properties are serialized to JSON
     private var binding: String?
+    // periphery:ignore - false positive unused warning. The var properties are serialized to JSON
+    private var windows: [ServerEventWindow]? // hbak fork: windows-changed
 
     public var eventType: ServerEventType { _event }
 
@@ -42,7 +44,19 @@ public struct ServerEvent: Codable, Sendable {
         ServerEvent(_event: .windowDetected, windowId: windowId, workspace: workspace, appBundleId: appBundleId, appName: appName)
     }
 
+    /// hbak fork: every window with its workspace, sent whenever that changes (opened, closed, moved).
+    /// A status bar can follow windows from this alone, without querying list-windows.
+    public static func windowsChanged(_ windows: [ServerEventWindow]) -> ServerEvent {
+        ServerEvent(_event: .windowsChanged, windows: windows)
+    }
+
     public static func bindingTriggered(mode: String, binding: String) -> ServerEvent {
         ServerEvent(_event: .bindingTriggered, mode: mode, binding: binding)
     }
+}
+
+public struct ServerEventWindow: Codable, Sendable, Equatable {
+    let windowId: OpaqueWindowId
+    let workspace: String
+    let appName: String
 }

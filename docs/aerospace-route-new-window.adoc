@@ -1,0 +1,40 @@
+= aerospace-route-new-window(1)
+include::util/man-attributes.adoc[]
+:manname: aerospace-route-new-window
+// tag::purpose[]
+:manpurpose: Send a newly opened window to a free workspace (hbak fork)
+// end::purpose[]
+
+// =========================================================== Synopsis
+== Synopsis
+[verse]
+// tag::synopsis[]
+aerospace route-new-window [-h|--help] [--window-id <window_id>]
+
+// end::synopsis[]
+
+// =========================================================== Description
+== Description
+
+// tag::body[]
+{manpurpose}
+
+Meant for `on-window-detected`. It runs before the first layout, so the window never shows on the workspace it
+opened on.
+
+A window on workspace 1 or 2 moves to the first empty workspace of its monitor (3-10 on the main monitor, 11-20
+on others). A window on 3-20 moves there only if its app has no other window and its workspace already has
+windows. The window is focused after a move.
+
+// =========================================================== Options
+include::./util/conditional-options-header.adoc[]
+
+-h, --help:: Print help
+
+--window-id <window_id>::
+include::./util/window-id-flag-desc.adoc[]
+
+// end::body[]
+
+// =========================================================== Footer
+include::util/man-footer.adoc[]

@@ -63,3 +63,67 @@ private func closeGapsAndResolve(_ number: Int) -> Int {
     }
     return result ?? min(free, range.upperBound)
 }
+
+/// hbak fork: formerly compact.sh, run by the bar ~300 ms after a window closed or moved. Keeps 3-10 and 11-20 gap-free;
+/// the focused workspace holds its number even when empty. Runs in every session before `windows-changed` goes out
+/// and before layout, so the bar gets one event with the final numbering and nothing is shown half-renumbered.
+@MainActor
+func closeWorkspaceSlotGaps() {
+    if isStartup { return }
+    let focused = globalFocus
+    for range in [mainMonitorSlots, secondaryMonitorSlots] {
+        var free = range.lowerBound
+        for number in range {
+            let workspace = Workspace.get(byName: String(number))
+            if workspace.isEffectivelyEmpty && workspace != focused.workspace { continue }
+            if number != free {
+                let target = Workspace.get(byName: String(free))
+                moveContents(of: workspace, to: target)
+                if workspace == focused.workspace {
+                    _ = focused.windowOrNil?.focusWindow() ?? target.focusWorkspace()
+                }
+            }
+            free += 1
+        }
+    }
+}
+
+/// Moves the tiling tree as it is (splits and their layout survive, unlike compact.sh's window-by-window moves),
+/// then everything else.
+@MainActor
+private func moveContents(of source: Workspace, to target: Workspace) {
+    let mostRecent = source.mostRecentWindowRecursive
+    let sourceRoot = source.rootTilingContainer
+    let targetRoot = target.rootTilingContainer
+    if targetRoot.children.isEmpty, sourceRoot.layout != targetRoot.layout { targetRoot.layout = sourceRoot.layout }
+    for child in sourceRoot.children {
+        child.bind(to: targetRoot, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
+    }
+    for window in source.allLeafWindowsRecursive {
+        window.bind(
+            to: window.isFloating ? target.floatingWindowsContainer : target.rootTilingContainer,
+            adaptiveWeight: WEIGHT_AUTO,
+            index: INDEX_BIND_LAST,
+        )
+    }
+    mostRecent?.markAsMostRecentChild()
+}
+
+/// hbak fork: where to go when the last window of numbered workspace `dead` (3-20) closes: the previous workspace, else
+/// where macOS moved focus, else the nearest occupied number below on the same monitor. nil keeps upstream behaviour.
+@MainActor
+func workspaceAfterLastWindowClosed(_ dead: Workspace, focusNow: Workspace) -> Workspace? {
+    guard let number = Int(dead.name), let range = [mainMonitorSlots, secondaryMonitorSlots].first(where: { $0.contains(number) }) else {
+        return nil
+    }
+    let monitor = dead.workspaceMonitorInfo.rect.topLeftCorner
+    let candidates = [prevFocusedWorkspace, focusNow].compactMap { $0 }
+    if let it = candidates.first(where: {
+        $0 != dead && !$0.isEffectivelyEmpty && $0.workspaceMonitorInfo.rect.topLeftCorner == monitor
+    }) {
+        return it
+    }
+    let below = stride(from: number - 1, through: range.lowerBound, by: -1).map { Workspace.get(byName: String($0)) }
+    let above = stride(from: number + 1, through: range.upperBound, by: 1).map { Workspace.get(byName: String($0)) }
+    return (below + above).first { !$0.isEffectivelyEmpty }
+}

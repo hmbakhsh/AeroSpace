@@ -30,6 +30,8 @@ func handleSubscribeAndWaitTillError(_ connection: NWConnection, _ args: Subscri
                         workspace: f.workspace.name,
                         monitorId_oneBased: f.workspace.workspaceMonitorInfo.monitorId_oneBased ?? 0,
                     )
+                case .windowsChanged:
+                    event = .windowsChanged(currentWindowsForEvent())
                 case .windowDetected, .bindingTriggered: continue
             }
             if await connection.writeAtomic(event, jsonEncoder).error != nil {
@@ -57,4 +59,27 @@ func broadcastEvent(_ event: ServerEvent) {
             }
         }
     }
+}
+
+// hbak fork: windows-changed. Called at the end of every refresh session, before layout; cheap (one pass over
+// the windows, no app queries), and broadcasts only when a window opened, closed or changed workspace.
+@MainActor private var lastBroadcastWindows: [ServerEventWindow] = []
+
+@MainActor
+func currentWindowsForEvent() -> [ServerEventWindow] {
+    Workspace.all.flatMap(\.allInhabitedLeafWindowsRecursive)
+        .filter(\.isBound)
+        .compactMap { window in
+            window.nodeWorkspace.map { ServerEventWindow(windowId: window.windowId, workspace: $0.name, appName: window.app.name ?? "") }
+        }
+        .sorted { $0.appName != $1.appName ? $0.appName < $1.appName : $0.windowId.rawId < $1.windowId.rawId }
+}
+
+@MainActor
+func broadcastWindowsChangedIfNeeded() {
+    guard subscribers.values.contains(where: { $0.events.contains(.windowsChanged) }) else { return }
+    let windows = currentWindowsForEvent()
+    if windows == lastBroadcastWindows { return }
+    lastBroadcastWindows = windows
+    broadcastEvent(.windowsChanged(windows))
 }

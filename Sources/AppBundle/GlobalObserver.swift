@@ -10,6 +10,7 @@ enum GlobalObserver {
         }
         let notifName = notification.name.rawValue
         let pid = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+        hbakTrace("aero.ns \(notifName) pid=\(pid ?? 0)")
         Task.startUnstructured { @MainActor in
             if !TrayMenuModel.shared.isEnabled { return }
             if notifName == NSWorkspace.didActivateApplicationNotification.rawValue, let pid { noteActivated(pid) }

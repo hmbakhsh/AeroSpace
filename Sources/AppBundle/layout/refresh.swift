@@ -44,6 +44,8 @@ func runHeavyCompleteRefreshSession(
     let state = signposter.beginInterval(#function, "event: \(event) axTaskLocalAppThreadToken: \(axTaskLocalAppThreadToken?.idForDebug)")
     defer { signposter.endInterval(#function, state) }
     if !TrayMenuModel.shared.isEnabled { return }
+    hbakTrace("aero.heavy start \(event)")
+    defer { hbakTrace("aero.heavy end \(event)") }
     let res = await Result {
         try await $refreshSessionEvent.withValue(event) {
             let nativeFocused = try await getNativeFocusedWindow(.cancellable)
@@ -58,7 +60,9 @@ func runHeavyCompleteRefreshSession(
 
             scheduleTrayTextUpdate()
             SecureInputPanel.shared.refresh()
+            closeWorkspaceSlotGaps()
             try await normalizeLayoutReason()
+            broadcastWindowsChangedIfNeeded()
             if shouldLayoutWorkspaces { try await layoutWorkspaces() }
         }
     }
@@ -92,6 +96,7 @@ func runLightSession<T>(
         if !isFocusSyncOwed { await refreshModel_nonCancellable() }
         let result = try await body()
         if await !shouldShow() { return result }
+        closeWorkspaceSlotGaps()
         await refreshModel_nonCancellable()
 
         let focusAfter = globalFocus.windowOrNil
@@ -100,6 +105,7 @@ func runLightSession<T>(
 
         scheduleTrayTextUpdate()
         SecureInputPanel.shared.refresh()
+        broadcastWindowsChangedIfNeeded()
         // hbak fork: focus as soon as the tiled windows are on their way. Everything after that waits for answers
         // from apps, and a busy one used to hold up the switch.
         let syncFocusToMacOs: @MainActor () -> () = {
@@ -167,12 +173,35 @@ private func refresh() async throws {
     Workspace.garbageCollectUnusedWorkspaces()
 }
 
-func refreshObs(_: AXObserver, _: AXUIElement, notif: CFString, _: UnsafeMutableRawPointer?) {
+func refreshObs(_: AXObserver, _ ax: AXUIElement, notif: CFString, _: UnsafeMutableRawPointer?) {
     let notif = notif as String
+    var pid: pid_t = 0
+    let gotPid = unsafe AXUIElementGetPid(ax, &pid) == .success
+    let isWindowCreated = notif == kAXWindowCreatedNotification && gotPid
+    hbakTrace("aero.ax \(notif) pid=\(pid)")
     Task.startUnstructured { @MainActor in
         if !TrayMenuModel.shared.isEnabled { return }
+        if isWindowCreated { await detectNewWindows(pid: pid) }
         scheduleCancellableCompleteRefreshSession(.ax(notif))
     }
+}
+
+/// hbak fork: a new window used to wait for a complete refresh, which asks every app for its windows and is cancelled
+/// and restarted by each of the notifications a launching app sends (~0.5 s for a new app's first window, visible on
+/// the wrong workspace meanwhile). Ask only the app that created it, right away.
+@MainActor
+private func detectNewWindows(pid: pid_t) async {
+    guard let token: RunSessionGuard = .isServerEnabled, let app = MacApp.allAppsMap[pid] else { return }
+    hbakTrace("aero.fastDetect start pid=\(pid)")
+    _ = try? await runLightSession(.ax(kAXWindowCreatedNotification), token) {
+        guard case .succ(let windows) = try await app.refreshAndGetAliveWindowIds(
+            frontmostAppBundleId: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+        ) else { return }
+        for (windowId, lifeStatus) in windows {
+            try await MacWindow.getOrRegister(windowId: windowId, macApp: app)?.lifeStatus = lifeStatus
+        }
+    }
+    hbakTrace("aero.fastDetect done pid=\(pid)")
 }
 
 enum OptimalHideCorner {

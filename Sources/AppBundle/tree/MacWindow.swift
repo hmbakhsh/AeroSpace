@@ -40,6 +40,7 @@ final class MacWindow: Window {
         if let existing = allWindowsMap[windowId] { return existing }
         let window = MacWindow(windowId, macApp, lastFloatingSize: rect?.size, parent: data.parent, adaptiveWeight: data.adaptiveWeight, index: data.index)
         allWindowsMap[windowId] = window
+        hbakTrace("aero.window registered id=\(windowId) app=\(macApp.name ?? "?") session=\(refreshSessionEvent.map { "\($0)" } ?? "nil")")
 
         try await debugWindowsIfRecording(window, .cancellable)
         if try await !restoreClosedWindowsCacheIfNeeded(newlyDetectedWindow: window) {
@@ -100,7 +101,11 @@ final class MacWindow: Window {
         {
             switch parent.cases {
                 case .tilingContainer, .floatingWindowsContainer, .macosHiddenAppsWindowsContainer, .macosFullscreenWindowsContainer:
-                    let deadWindowFocus = deadWindowWorkspace.toLiveFocus()
+                    // hbak fork: the last window of a numbered workspace closed. Don't keep the user on the empty
+                    // workspace (it held its number until the next switch); go back to where they came from.
+                    let deadWindowFocus = (deadWindowWorkspace.isEffectivelyEmpty
+                        ? workspaceAfterLastWindowClosed(deadWindowWorkspace, focusNow: focus.workspace)
+                        : nil)?.toLiveFocus() ?? deadWindowWorkspace.toLiveFocus()
                     _ = setFocus(to: deadWindowFocus)
                     // Guard against "Apple Reminders popup" bug: https://github.com/nikitabobko/AeroSpace/issues/201
                     if focus.windowOrNil?.app.pid != app.pid {
@@ -306,9 +311,6 @@ extension WindowDetectedCallback {
                 if let startupMatcher = matcher.duringAeroSpaceStartup, startupMatcher != isStartup {
                     return false
                 }
-                if let regex = matcher.windowTitleRegexSubstring, (try? await window.getTitle(.nonCancellable))?.contains(caseInsensitiveRegex: regex) != true {
-                    return false
-                }
                 if let appId = matcher.appId, appId != window.app.rawAppBundleId {
                     return false
                 }
@@ -316,6 +318,10 @@ extension WindowDetectedCallback {
                     return false
                 }
                 if let workspace = matcher.workspace, workspace != window.nodeWorkspace?.name {
+                    return false
+                }
+                // hbak fork: last, it's the only check that asks the app (an accessibility round trip)
+                if let regex = matcher.windowTitleRegexSubstring, (try? await window.getTitle(.nonCancellable))?.contains(caseInsensitiveRegex: regex) != true {
                     return false
                 }
                 return true

@@ -61,6 +61,9 @@ final class MacApp: AbstractApp {
         }
         let wip = AwaitableOneTimeBroadcastLatch()
         wipPids[pid] = wip
+        let registerStart = Date()
+        hbakTrace("aero.app register start \(nsApp.localizedName ?? "?") pid=\(pid)")
+        defer { hbakTrace("aero.app register end \(nsApp.localizedName ?? "?") \(Int(Date().timeIntervalSince(registerStart) * 1000))ms") }
 
         let thread = Thread {
             $axTaskLocalAppThreadToken.withValue(AxAppThreadToken(pid: pid, idForDebug: nsApp.idForDebug)) {
@@ -320,7 +323,11 @@ final class MacApp: AbstractApp {
         ) { group in
             @MainActor func refreshTheApp(_ app: MacApp) {
                 group.addTask { @Sendable @MainActor in
-                    return (MainActorRef.init(app), try await app.refreshAndGetAliveWindowIds(frontmostAppBundleId: frontmostAppBundleId))
+                    let start = Date()
+                    let result = try await app.refreshAndGetAliveWindowIds(frontmostAppBundleId: frontmostAppBundleId)
+                    let ms = Int(Date().timeIntervalSince(start) * 1000)
+                    if ms > 40 { hbakTrace("aero.app slow refresh \(app.name ?? "?") \(ms)ms") }
+                    return (MainActorRef.init(app), result)
                 }
             }
             // Register new apps
@@ -347,7 +354,7 @@ final class MacApp: AbstractApp {
         }
     }
 
-    @MainActor private func refreshAndGetAliveWindowIds(frontmostAppBundleId: String?) async throws -> ResOrTimeout<[OpaqueWindowId: WindowLifeStatus]> {
+    @MainActor func refreshAndGetAliveWindowIds(frontmostAppBundleId: String?) async throws -> ResOrTimeout<[OpaqueWindowId: WindowLifeStatus]> {
         if nsApp.isTerminated {
             await destroy()
             return .succ([:])
